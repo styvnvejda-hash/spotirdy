@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Which Song Wins?</title>
+<style>
+:root{color-scheme:dark;--bg:#101014;--panel:#1b1b23;--muted:#a5a5b3;--accent:#1ed760;--line:#30303a}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 50% -20%,#26372b 0,#101014 45%);color:#fff;font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh}
+main{width:min(980px,94vw);margin:0 auto;padding:36px 0 64px}header{text-align:center;margin-bottom:26px}h1{font-size:clamp(2rem,5vw,3.3rem);margin:0;letter-spacing:-.05em}h1 span{color:var(--accent)}.sub{color:var(--muted);margin:8px 0 0}
+.panel{background:rgba(27,27,35,.94);border:1px solid var(--line);border-radius:20px;padding:24px;box-shadow:0 18px 60px #0005}
+.center{text-align:center}.hidden{display:none!important}.btn{border:0;border-radius:999px;padding:13px 22px;background:var(--accent);color:#07150b;font-weight:800;font-size:15px;cursor:pointer}.btn:disabled{opacity:.5;cursor:wait}.secondary{background:#30303a;color:#fff}.small{font-size:13px;color:var(--muted)}.status{margin:14px auto;color:var(--muted);min-height:24px}
+.toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:18px}.progress{height:7px;background:#30303a;border-radius:10px;overflow:hidden;margin:12px 0 22px}.progress>i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+.battle{display:grid;grid-template-columns:1fr 54px 1fr;gap:16px;align-items:center}.song{border:1px solid var(--line);border-radius:18px;overflow:hidden;background:#131319;cursor:pointer;transition:transform .15s,border .15s}.song:hover{transform:translateY(-4px);border-color:var(--accent)}.song img{display:block;width:100%;aspect-ratio:1;object-fit:cover;background:#292932}.song .info{padding:16px}.song h2{font-size:18px;line-height:1.25;margin:0 0 6px}.song p{color:var(--muted);font-size:14px;margin:0}.versus{text-align:center;color:var(--muted);font-weight:900}
+.result{font-size:clamp(1.7rem,4vw,2.6rem);font-weight:900;margin:10px}.list{max-width:620px;margin:22px auto 0;text-align:left}.rank{display:flex;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}.rank img{width:48px;height:48px;object-fit:cover;border-radius:8px}.rank b{display:block}.rank small{color:var(--muted)}
+footer{text-align:center;color:var(--muted);font-size:12px;margin-top:22px}
+@media(max-width:650px){main{padding-top:22px}.panel{padding:16px}.battle{grid-template-columns:1fr;gap:12px}.versus{font-size:12px}.song{display:grid;grid-template-columns:112px 1fr;align-items:center}.song img{height:112px}.song .info{padding:12px}.song h2{font-size:16px}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>WHICH SONG <span>WINS?</span></h1><p class="sub">Souboj tvých nejoblíbenějších skladeb ze Spotify.</p></header>
+<section id="welcome" class="panel center">
+<h2>Najdi svoji nejlepší skladbu</h2>
+<p>Propoj Spotify a načteme tvoje nejposlouchanější skladby. Pak budeš vybírat vždy jednu ze dvou.</p>
+<p class="small">Používáme oficiální přihlášení Spotify. Nikdy nezadávej heslo na této stránce.</p>
+<button id="login" class="btn">Připojit Spotify</button>
+<div id="status" class="status"></div>
+</section>
+<section id="game" class="panel hidden">
+<div class="toolbar"><div><b id="roundLabel">Souboj 1</b><div class="small" id="remaining"></div></div><button id="logout" class="btn secondary">Odpojit Spotify</button></div>
+<div class="progress"><i id="bar"></i></div>
+<div class="center"><h2>Kterou skladbu máš radši?</h2><p class="small">Klikni na obal nebo název skladby.</p></div>
+<div class="battle" id="battle">
+<article class="song" id="left"></article><div class="versus">NEBO</div><article class="song" id="right"></article>
+</div>
+<div class="center status" id="gameStatus"></div>
+</section>
+<section id="finish" class="panel center hidden">
+<div class="small">TVŮJ VÍTĚZ</div><div class="result" id="winnerName"></div><div id="winnerArtist" class="sub"></div>
+<div id="ranking" class="list"></div>
+<button id="again" class="btn" style="margin-top:24px">Zahrát znovu</button>
+</section>
+<footer>Which Song Wins? · Neoficiální fanouškovský projekt, není spojený se Spotify.</footer>
+</main>
+<script>
+const CLIENT_ID = "113da341e4924eebb76ca2f2fab2ae2c";
+const REDIRECT_URI = location.origin + location.pathname;
+const SCOPES = "user-top-read";
+const $ = id => document.getElementById(id);
+let token = null, tracks = [], champion = null, challengerIndex = 0, eliminated = [], round = 0;
+
+function b64url(bytes){return btoa(String.fromCharCode(...bytes)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")}
+async function sha256(s){return await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s))}
+async function login(){
+ const verifier=b64url(crypto.getRandomValues(new Uint8Array(64)));
+ sessionStorage.setItem("pkce_verifier",verifier);
+ const challenge=b64url(new Uint8Array(await sha256(verifier)));
+ const state=b64url(crypto.getRandomValues(new Uint8Array(16)));
+ sessionStorage.setItem("oauth_state",state);
+ const u=new URL("https://accounts.spotify.com/authorize");
+ u.search=new URLSearchParams({client_id:CLIENT_ID,response_type:"code",redirect_uri:REDIRECT_URI,scope:SCOPES,code_challenge_method:"S256",code_challenge:challenge,state}).toString();
+ location.href=u.toString();
+}
+async function handleCallback(){
+ const p=new URLSearchParams(location.search), code=p.get("code"), err=p.get("error");
+ if(err){$("status").textContent="Přihlášení nebylo dokončeno: "+err;history.replaceState({}, "", REDIRECT_URI);return}
+ if(!code)return;
+ if(p.get("state")!==sessionStorage.getItem("oauth_state")){ $("status").textContent="Bezpečnostní kontrola přihlášení selhala. Zkus to znovu.";return}
+ try{
+  const body=new URLSearchParams({client_id:CLIENT_ID,grant_type:"authorization_code",code,redirect_uri:REDIRECT_URI,code_verifier:sessionStorage.getItem("pkce_verifier")});
+  const r=await fetch("https://accounts.spotify.com/api/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body});
+  const d=await r.json(); if(!r.ok)throw new Error(d.error_description||d.error||"Token se nepodařilo získat");
+  token=d.access_token;history.replaceState({}, "", REDIRECT_URI);await loadTracks();
+ }catch(e){$("status").textContent="Chyba: "+e.message}
+}
+async function api(url){const r=await fetch(url,{headers:{Authorization:"Bearer "+token}});if(!r.ok){let d={};try{d=await r.json()}catch{};throw new Error(d.error?.message||"Spotify API chyba ("+r.status+")")}return r.json()}
+async function loadTracks(){
+ $("status").textContent="Načítám tvoje nejposlouchanější skladby…";
+ try{
+  const ranges=["short_term","medium_term","long_term"], all=[];
+  for(const range of ranges){const d=await api("https://api.spotify.com/v1/me/top/tracks?limit=50&time_range="+range);all.push(...(d.items||[]))}
+  const seen=new Set();tracks=all.filter(t=>{if(seen.has(t.id))return false;seen.add(t.id);return true}).map(t=>({id:t.id,name:t.name,artist:t.artists.map(a=>a.name).join(", "),album:t.album.name,image:t.album.images?.[0]?.url||"",url:t.external_urls?.spotify||"#"}));
+  if(tracks.length<2)throw new Error("Spotify vrátil méně než dvě skladby. Zkus to později, až budeš mít více poslechů.");
+  $("welcome").classList.add("hidden");$("game").classList.remove("hidden");startGame();
+ }catch(e){$("status").textContent="Nepodařilo se načíst skladby: "+e.message}
+}
+function startGame(){champion=tracks[0];challengerIndex=1;round=0;eliminated=[];showBattle()}
+function card(t){return `<img src="${esc(t.image)}" alt=""><div class="info"><h2>${esc(t.name)}</h2><p>${esc(t.artist)}</p><p class="small" style="margin-top:8px">Vybrat tuto skladbu</p></div>`}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function showBattle(){
+ if(challengerIndex>=tracks.length){finish();return}
+ $("left").innerHTML=card(champion);$("right").innerHTML=card(tracks[challengerIndex]);
+ $("left").onclick=()=>choose(champion);$("right").onclick=()=>choose(tracks[challengerIndex]);
+ $("roundLabel").textContent="Souboj "+(round+1);$("remaining").textContent=`Zbývá ${tracks.length-challengerIndex} skladeb`;
+ $("bar").style.width=(challengerIndex/tracks.length*100)+"%";$("gameStatus").textContent="";
+}
+function choose(winner){const loser=winner.id===champion.id?tracks[challengerIndex]:champion;eliminated.push(loser);champion=winner;challengerIndex++;round++;showBattle()}
+function finish(){
+ $("game").classList.add("hidden");$("finish").classList.remove("hidden");
+ $("winnerName").textContent=champion.name;$("winnerArtist").textContent=champion.artist;
+ const ranked=[champion,...eliminated.slice().reverse()];
+ $("ranking").innerHTML="<h3>Orientační pořadí podle průběhu soubojů</h3>"+ranked.slice(0,10).map((t,i)=>`<div class="rank"><b>${i+1}.</b><img src="${esc(t.image)}"><div><b>${esc(t.name)}</b><small>${esc(t.artist)}</small></div><a style="margin-left:auto;color:#1ed760" href="${esc(t.url)}" target="_blank" rel="noopener">Spotify ↗</a></div>`).join("");
+}
+$("login").onclick=login;$("logout").onclick=()=>{token=null;tracks=[];$("game").classList.add("hidden");$("finish").classList.add("hidden");$("welcome").classList.remove("hidden");$("status").textContent="Odpojeno."};
+$("again").onclick=()=>{$("finish").classList.add("hidden");$("game").classList.remove("hidden");startGame()};
+handleCallback();
+</script>
+</body></html>
